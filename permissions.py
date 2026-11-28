@@ -99,7 +99,7 @@ _DEFAULT_PANEL_ACCESS = {
     "p-known":         ("admin", "technician", "client"),   # explained-offline, no follow-up needed - client-facing by design
     "p-activity":      ("admin", "technician", "client"),   # global feedback feed - everyone should be able to see what's been reported and by whom
     "p-settings":      ("admin",),
-    "p-users":         ("admin", "technician"),
+    "p-users":         ("admin",),
     "p-priority":      ("admin", "technician"),
     "p-tsummary":      ("admin", "technician"),
     "p-tconfirmed":    ("admin", "technician"),
@@ -127,6 +127,15 @@ _DEFAULT_PANEL_ACCESS = {
 # stay readable and a bad save can always be undone by deleting the
 # file. PANEL_ACCESS is rebuilt from defaults + overrides on import and
 # again whenever the editor saves.
+# Who can create/edit/delete user accounts and clients, and edit which
+# role sees which panel. Admin only: a technician who could do this
+# could give themselves (or a new account) any access they liked.
+ACCOUNT_ADMIN_ROLES = ("admin",)
+
+# Never assignable to any role outside ACCOUNT_ADMIN_ROLES, whatever the
+# Roles & Visibility editor (or an old role_panels.json) says.
+_ADMIN_ONLY_PANELS = ("p-users",)
+
 _OVERRIDES_PATH = os.path.join(os.path.dirname(__file__), "database", "role_panels.json")
 
 
@@ -146,6 +155,8 @@ def _build_panel_access():
     for panel, default_roles in _DEFAULT_PANEL_ACCESS.items():
         roles = overrides.get(panel, list(default_roles))
         clean = [r for r in ROLES if r in roles]
+        if panel in _ADMIN_ONLY_PANELS:
+            clean = [r for r in clean if r in ACCOUNT_ADMIN_ROLES] or list(ACCOUNT_ADMIN_ROLES)
         access[panel] = tuple(clean)
     return access
 
@@ -171,11 +182,13 @@ def save_panel_access(new_access: dict):
         panel: [r for r in ROLES if r in new_access.get(panel, [])]
         for panel in _DEFAULT_PANEL_ACCESS
     }
-    if not cleaned.get("p-users"):
+    if "admin" not in cleaned.get("p-users", []):
         raise LockoutError(
-            "At least one role must keep Manage Users, otherwise nobody "
+            "Admin must keep Manage Users, otherwise nobody "
             "can reach this editor again to undo the change."
         )
+    for panel in _ADMIN_ONLY_PANELS:
+        cleaned[panel] = [r for r in cleaned[panel] if r in ACCOUNT_ADMIN_ROLES]
     os.makedirs(os.path.dirname(_OVERRIDES_PATH), exist_ok=True)
     with open(_OVERRIDES_PATH, "w") as f:
         json.dump(cleaned, f, indent=2)
@@ -195,9 +208,11 @@ EXPORT_ACCESS = {
     "tampering_xlsx": ("admin", "technician"),
 }
 
-# Who can create new accounts. Client role is external (GTL themselves)
-# and should never be able to provision logins for this platform.
+# Staff-only actions (DDR, tamper checks, check-ins, polling...). Client
+# role is external (GTL themselves) and never gets these. Despite the
+# name, this is NOT who manages accounts - see ACCOUNT_ADMIN_ROLES.
 MANAGE_USERS_ROLES = ("admin", "technician")
+
 
 # ---- Per-client data access ---------------------------------------------
 # Admin is the highest level of account and sees every client, including
@@ -323,6 +338,18 @@ def filter_payload_for_clients(data: dict, allowed):
     # cases that actually survived.
     if isinstance(filtered.get("severityBands"), list):
         filtered["severityBands"] = _recount_severity_bands(filtered)
+
+    # Same for sevCounts (the Fleet Status Breakdown donut and Escalation
+    # Severity chart): a fleet-wide tally of every escalation's severity,
+    # so a scoped technician or client saw every client's Elevated/High/
+    # Critical counts. Re-tallied from the surviving rows, the same way
+    # control_room._build_data() and the browser's applyClientView() do.
+    if isinstance(filtered.get("sevCounts"), dict):
+        sev = {k: 0 for k in filtered["sevCounts"]}
+        for r in filtered.get("full") or []:
+            if isinstance(r, dict) and r.get("status") == "Technical Escalation" and r.get("severity"):
+                sev[r["severity"]] = sev.get(r["severity"], 0) + 1
+        filtered["sevCounts"] = sev
 
     # KPIs are counts derived from those same rows, so leaving them
     # untouched would tell a restricted viewer exactly how many assets

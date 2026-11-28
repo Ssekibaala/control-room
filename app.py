@@ -38,7 +38,7 @@ from users import verify_login, DEACTIVATED
 import permissions
 from permissions import (
     filter_payload_for_role, allowed_panels, EXPORT_ACCESS,
-    MANAGE_USERS_ROLES, ROLES, PANEL_LABELS, LockoutError,
+    MANAGE_USERS_ROLES, ACCOUNT_ADMIN_ROLES, ROLES, PANEL_LABELS, LockoutError,
 )
 from respond_tokens import make_respond_token, read_respond_token
 from reset_tokens import make_reset_token, read_reset_token
@@ -408,7 +408,7 @@ def api_list_users():
     Client role is deliberately excluded: it's an external account
     (GTL themselves), not part of your team's account administration.
     """
-    if session["role"] not in MANAGE_USERS_ROLES:
+    if session["role"] not in ACCOUNT_ADMIN_ROLES:
         return jsonify({"error": "Not permitted for your role"}), 403
     all_users = users_store.load_users()
     return jsonify({
@@ -449,7 +449,7 @@ def api_create_user():
     to silently overwrite an existing username: that's still a job for
     users.py directly, a deliberate, explicit action, not a UI click.
     """
-    if session["role"] not in MANAGE_USERS_ROLES:
+    if session["role"] not in ACCOUNT_ADMIN_ROLES:
         return jsonify({"error": "Not permitted for your role"}), 403
 
     body = request.get_json(force=True, silent=True) or {}
@@ -510,7 +510,7 @@ def api_create_user():
 def api_set_user_email(username):
     """Backfills an address for an account created before emails were
     collected, so existing users become reachable without being recreated."""
-    if session["role"] not in MANAGE_USERS_ROLES:
+    if session["role"] not in ACCOUNT_ADMIN_ROLES:
         return jsonify({"error": "Not permitted for your role"}), 403
 
     body = request.get_json(force=True, silent=True) or {}
@@ -532,7 +532,7 @@ def api_set_user_email(username):
 def api_set_user_role(username):
     """Changes a user's role. Same escalation rule as creating an
     account: nobody can hand out a role with more reach than their own."""
-    if session["role"] not in MANAGE_USERS_ROLES:
+    if session["role"] not in ACCOUNT_ADMIN_ROLES:
         return jsonify({"error": "Not permitted for your role"}), 403
 
     target = users_store.get_user(username)
@@ -565,7 +565,7 @@ def api_set_user_role(username):
 @login_required
 def api_set_user_active(username):
     """Suspends or restores a login without deleting the account."""
-    if session["role"] not in MANAGE_USERS_ROLES:
+    if session["role"] not in ACCOUNT_ADMIN_ROLES:
         return jsonify({"error": "Not permitted for your role"}), 403
     if username == session["username"]:
         return jsonify({"error": "You can't deactivate your own account while logged in as it."}), 400
@@ -586,7 +586,7 @@ def api_set_user_active(username):
 @login_required
 def api_set_user_clients(username):
     """Updates the client assignments for a user."""
-    if session["role"] not in MANAGE_USERS_ROLES:
+    if session["role"] not in ACCOUNT_ADMIN_ROLES:
         return jsonify({"error": "Not permitted for your role"}), 403
 
     target = users_store.get_user(username)
@@ -634,7 +634,7 @@ def api_delete_user(username):
     accident (the one mistake with no recovery path from inside the
     app) is worth a hard stop rather than a confirm dialog alone.
     """
-    if session["role"] not in MANAGE_USERS_ROLES:
+    if session["role"] not in ACCOUNT_ADMIN_ROLES:
         return jsonify({"error": "Not permitted for your role"}), 403
     if username == session["username"]:
         return jsonify({"error": "You can't delete your own account while logged in as it."}), 400
@@ -702,7 +702,7 @@ def api_platform_accounts():
     one unreachable API leaves the other two dropdowns usable instead of
     failing the whole dialog.
     """
-    if session["role"] not in MANAGE_USERS_ROLES:
+    if session["role"] not in ACCOUNT_ADMIN_ROLES:
         return jsonify({"error": "Not permitted for your role"}), 403
 
     out = {"mix": [], "teletrac": [], "ftCloud": [], "errors": {}}
@@ -763,7 +763,7 @@ def _platform_ids(body):
 @app.route("/api/clients", methods=["POST"])
 @login_required
 def api_create_client():
-    if session["role"] not in MANAGE_USERS_ROLES:
+    if session["role"] not in ACCOUNT_ADMIN_ROLES:
         return jsonify({"error": "Not permitted for your role"}), 403
     body = request.get_json(force=True, silent=True) or {}
     name = (body.get("name") or "").strip()
@@ -834,7 +834,7 @@ def api_set_client_platforms(name):
     which is a different and meaningful instruction ("this client is no
     longer on that platform").
     """
-    if session["role"] not in MANAGE_USERS_ROLES:
+    if session["role"] not in ACCOUNT_ADMIN_ROLES:
         return jsonify({"error": "Not permitted for your role"}), 403
     body = request.get_json(force=True, silent=True) or {}
     mix, teletrac, ft = _platform_ids(body)
@@ -860,7 +860,7 @@ def api_set_client_platforms(name):
 @app.route("/api/clients/<name>/emails", methods=["PUT"])
 @login_required
 def api_set_client_emails(name):
-    if session["role"] not in MANAGE_USERS_ROLES:
+    if session["role"] not in ACCOUNT_ADMIN_ROLES:
         return jsonify({"error": "Not permitted for your role"}), 403
     body = request.get_json(force=True, silent=True) or {}
     emails, err = _valid_emails(body.get("emails") or "")
@@ -879,7 +879,7 @@ def api_set_client_emails(name):
 @app.route("/api/clients/<name>", methods=["DELETE"])
 @login_required
 def api_delete_client(name):
-    if session["role"] not in MANAGE_USERS_ROLES:
+    if session["role"] not in ACCOUNT_ADMIN_ROLES:
         return jsonify({"error": "Not permitted for your role"}), 403
     try:
         import db_store
@@ -900,7 +900,7 @@ def api_role_panels():
     """The current panel->roles matrix. Every cell is freely tickable -
     the only rule the server still enforces is that Manage Users can't
     be taken away from every role at once, which is checked on save."""
-    if session["role"] not in MANAGE_USERS_ROLES:
+    if session["role"] not in ACCOUNT_ADMIN_ROLES:
         return jsonify({"error": "Not permitted for your role"}), 403
     return jsonify({
         "roles": list(ROLES),
@@ -918,7 +918,7 @@ def api_role_panels():
 @app.route("/api/role-panels", methods=["POST"])
 @login_required
 def api_save_role_panels():
-    if session["role"] not in MANAGE_USERS_ROLES:
+    if session["role"] not in ACCOUNT_ADMIN_ROLES:
         return jsonify({"error": "Not permitted for your role"}), 403
 
     body = request.get_json(force=True, silent=True) or {}
